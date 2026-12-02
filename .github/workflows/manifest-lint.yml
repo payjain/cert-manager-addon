@@ -4,14 +4,16 @@ on:
   pull_request:
     paths:
       - 'charts/**'
+      - 'tests/**'
       - '.github/workflows/manifest-lint.yml'
   push:
     branches: [main]
     paths:
       - 'charts/**'
+      - 'tests/**'
 
 jobs:
-  lint:
+  yaml-lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,3 +34,20 @@ jobs:
 
       - name: Helm template renders
         run: helm template cert-manager-addon charts/cert-manager-addon > /dev/null
+
+  # Offline structural assertions on the rendered chart. These are the fast
+  # counterpart to test/e2e/validate.sh, which needs a live hub: each one
+  # guards a failure mode that linting cannot see because the YAML is valid.
+  chart-structure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install helm
+        uses: azure/setup-helm@v4
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Chart structure regression tests
+        run: python3 -m unittest discover -s tests -v

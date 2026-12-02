@@ -16,7 +16,7 @@ This repository contains the RHACM add-on chart that installs the OpenShift cert
 
 ### Validation
 
-- **Pre-merge:** `make lint`, and `make e2e` (kind hub + managed cluster with OLM and the policy add-ons)
+- **Pre-merge:** `make check` (`make lint` + `make test-structure`, both offline), and `make e2e` (kind hub + managed cluster with OLM and the policy add-ons; needs clusteradm v1.4.0 or newer)
 - **Installer compatibility:** run `generate-charts.py` with the proposed `charts-config.yaml` entry and check the generated chart renders
 - **Post-merge:** deploy to a staging ACM hub and verify the OperatorPolicy is `Compliant`, the CSV is `Succeeded`, and a test Certificate becomes Ready on target managed clusters
 
@@ -35,5 +35,5 @@ Runs on PRs that touch `charts/`, `test/e2e/` or the `Makefile`: creates a kind 
 When modifying the chart:
 1. Keep resource names in sync across templates and `test/e2e/lib.sh`
 2. Document resource dependencies in file-level comments
-3. Run `make lint` and `make e2e` before submitting a PR
+3. Run `make check` and `make e2e` before submitting a PR. `make test-structure` holds offline regression tests for structural bugs that linting cannot see (manifestConfigs nesting, unresolved AddOnTemplate variables, missing deletion-orphan, doubly-escaped variables) -- add a case there when you fix one.
 4. Verify the operator install end to end (OperatorPolicy, Subscription, CSV, a Certificate), not just ManifestWork application

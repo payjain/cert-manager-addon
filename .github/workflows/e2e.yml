@@ -40,8 +40,13 @@ jobs:
           chmod +x "${HOME}/bin/kind"
           echo "${HOME}/bin" >> "${GITHUB_PATH}"
 
+      # v1.4.0 or newer is required: it is the first clusteradm that deploys
+      # config-policy-controller with --enable-operator-policy=true, without
+      # which the OperatorPolicy CRD installs but nothing reconciles the policy.
+      # make e2e-setup asserts this too.
       - name: Install clusteradm
         run: |
+          mkdir -p "${HOME}/bin"
           curl -fsSL "https://github.com/open-cluster-management-io/clusteradm/releases/download/${CLUSTERADM_VERSION}/clusteradm_linux_amd64.tar.gz" \
             | tar xz -C "${HOME}/bin" clusteradm
 
