@@ -3,9 +3,10 @@
 This guide covers migrating managed clusters that already have cert-manager
 installed (manually, via Policy, or via Helm) to the native ACM add-on.
 
-The add-on deploys `openshift-cert-manager-operator` via OLM Subscription in
-the `open-cluster-management-agent-addon` namespace. Existing Certificate
-resources are preserved throughout the migration because CRDs are not removed.
+The add-on installs `openshift-cert-manager-operator` through an OperatorPolicy
+into the `cert-manager-operator` namespace, the standard namespace for the Red
+Hat operator. Existing Certificate resources are preserved throughout the
+migration because CRDs are not removed.
 
 ## 1. Pre-Migration Assessment
 
@@ -13,7 +14,7 @@ Run these commands **on each managed cluster** (or via hub with `--context`):
 
 ```bash
 # Check for existing cert-manager Subscriptions
-oc get subscription -A | grep cert-manager
+oc get subscriptions.operators.coreos.com -A | grep cert-manager
 
 # Check for installed CSVs
 oc get csv -A | grep cert-manager
@@ -28,9 +29,13 @@ oc get clusterissuers
 ```
 
 Record the existing Subscription namespace and CSV name for each cluster.
-The add-on will install into `open-cluster-management-agent-addon`, so any
-Subscription in a different namespace must be removed first to avoid a
-duplicate operator.
+
+- **Existing install in `cert-manager-operator`:** the OperatorPolicy is
+  expected to take over the existing OperatorGroup and Subscription, so no
+  removal is needed. Verify this on a test cluster before migrating a fleet.
+- **Existing install in any other namespace** (for example
+  `openshift-operators`): remove it first, as below, to avoid a duplicate
+  operator.
 
 ## 2. Migration Path A: Manual / Direct Installation
 
@@ -39,12 +44,14 @@ OperatorHub UI, or Helm chart (no ACM Policy managing it).
 
 ### Step 1: Remove the existing Subscription (per managed cluster)
 
+Skip this step if the existing install is in `cert-manager-operator`.
+
 ```bash
 CLUSTER_CTX="<managed-cluster-context>"
 EXISTING_NS="<namespace-where-subscription-exists>"  # e.g., openshift-operators
 
 # Delete the Subscription (stops OLM from managing upgrades)
-oc --context=$CLUSTER_CTX delete subscription -n $EXISTING_NS \
+oc --context=$CLUSTER_CTX delete subscriptions.operators.coreos.com -n $EXISTING_NS \
   openshift-cert-manager-operator
 
 # Delete the CSV (removes the operator Deployment, but keeps CRDs)
@@ -122,7 +129,7 @@ EXISTING_NS="openshift-operators"  # adjust if your Policy used a different name
 for cluster in "${!CLUSTER_CTX_MAP[@]}"; do
   ctx="${CLUSTER_CTX_MAP[$cluster]}"
   echo "=== $cluster (context: $ctx) ==="
-  oc --context=$ctx delete subscription -n $EXISTING_NS \
+  oc --context=$ctx delete subscriptions.operators.coreos.com -n $EXISTING_NS \
     openshift-cert-manager-operator --ignore-not-found
   CSV=$(oc --context=$ctx get csv -n $EXISTING_NS -o name 2>/dev/null | grep cert-manager)
   [ -n "$CSV" ] && oc --context=$ctx delete $CSV -n $EXISTING_NS
@@ -147,12 +154,15 @@ Run after the add-on reports AVAILABLE=True.
 CLUSTER_CTX="<managed-cluster-context>"
 
 # Verify no duplicate Subscriptions
-oc --context=$CLUSTER_CTX get subscription -A | grep cert-manager
-# Should show exactly ONE Subscription in open-cluster-management-agent-addon
+oc --context=$CLUSTER_CTX get subscriptions.operators.coreos.com -A | grep cert-manager
+# Should show exactly ONE Subscription, in cert-manager-operator
+
+# Verify the OperatorPolicy is Compliant
+oc --context=$CLUSTER_CTX -n open-cluster-management-policies \
+  get operatorpolicy openshift-cert-manager-operator -o jsonpath='{.status.compliant}{"\n"}'
 
 # Verify CSV is Succeeded
-oc --context=$CLUSTER_CTX get csv -n open-cluster-management-agent-addon \
-  | grep cert-manager
+oc --context=$CLUSTER_CTX get csv -n cert-manager-operator | grep cert-manager
 # Phase should be "Succeeded"
 
 # Verify operator pods are running
@@ -171,11 +181,11 @@ oc --context=$CLUSTER_CTX get clusterissuers
 On the hub, verify via ManifestWork feedback:
 
 ```bash
-oc get manifestwork -n <cluster-name> addon-cert-manager-addon-deploy-0 \
-  -o json | jq '.status.resourceStatus.manifests[]
-    | select(.resourceMeta.name=="openshift-cert-manager-operator")
+oc get manifestwork -n <cluster-name> -l open-cluster-management.io/addon-name=cert-manager-addon \
+  -o json | jq '.items[].status.resourceStatus.manifests[]
+    | select(.resourceMeta.kind=="OperatorPolicy")
     | .statusFeedback.values'
-# state should be "AtLatestKnown"
+# compliant should be "Compliant"
 ```
 
 ## 5. Rollback
@@ -201,6 +211,10 @@ oc get managedclusteraddon -n <cluster-name> cert-manager-addon
 ```
 
 ### Step 3: Re-apply the original installation
+
+Removing the add-on keeps the operator installed in `cert-manager-operator`.
+If the original install used a different namespace, delete the Subscription
+and CSV in `cert-manager-operator` first to avoid a duplicate operator.
 
 ```bash
 CLUSTER_CTX="<managed-cluster-context>"

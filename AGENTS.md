@@ -4,34 +4,36 @@ This document describes the AI agents and workflows used to develop and maintain
 
 ## Repository Purpose
 
-This repository contains RHACM add-on manifests for deploying the OpenShift cert-manager operator to managed clusters via the Template-based add-on framework (OLM-only pattern, no agent Deployment).
+This repository contains the RHACM add-on chart that installs the OpenShift cert-manager operator on managed clusters through the template add-on framework. The operator is installed by an OperatorPolicy; the add-on has no agent Deployment and no container image. The chart is shipped by the ACM installer (multiclusterhub-operator) as a toggleable component.
 
 ## Agent Workflows
 
-### Manifest Authoring
+### Chart Authoring
 
 - **Tool:** Claude Code
-- **Scope:** Generating and updating add-on YAML manifests (`manifests/`), deployment guides, and pre-flight checklists
-- **Validation:** Manifests must pass `oc apply --dry-run=server` against a compatible ACM hub before merge
+- **Scope:** Updating the chart (`charts/cert-manager-addon/`), the e2e tests, deployment guides and checklists
+- **Constraint:** templates stay plain YAML (no Helm control flow), because the ACM installer generator (`stolostron/installer-dev-tools`, `generate-charts.py`) loads and rewrites them as YAML
 
-### Manifest Validation
+### Validation
 
-- **Pre-merge:** Dry-run validation against an ACM hub cluster
-- **Post-merge:** Deploy to a staging hub and verify `ManagedClusterAddOn` reaches AVAILABLE=True, Subscription state is `AtLatestKnown`, and the operator CSV phase is `Succeeded` on target managed clusters
+- **Pre-merge:** `make lint`, and `make e2e` (kind hub + managed cluster with OLM and the policy add-ons)
+- **Installer compatibility:** run `generate-charts.py` with the proposed `charts-config.yaml` entry and check the generated chart renders
+- **Post-merge:** deploy to a staging ACM hub and verify the OperatorPolicy is `Compliant`, the CSV is `Succeeded`, and a test Certificate becomes Ready on target managed clusters
 
 ## CI Workflows
 
 ### `.github/workflows/manifest-lint.yml`
 
-Runs on every PR that touches `manifests/` and on push to `main`:
+Runs on PRs that touch `charts/` and on push to `main`: `yamllint` on the templates, `helm lint`, and `helm template`.
 
-- **yaml-lint:** `yamllint -d relaxed` on all YAML manifests
-- **kube-validate:** `kubectl apply --dry-run=client` for core K8s resources (Namespace, Placement); YAML syntax validation for CRD-dependent resources (AddOnTemplate, ClusterManagementAddOn)
+### `.github/workflows/e2e.yml`
+
+Runs on PRs that touch `charts/`, `test/e2e/` or the `Makefile`: creates a kind cluster with an OCM hub, OLM and the policy add-ons, then runs `make test-validate`, `make test-e2e` (catalog source named) and `make test-e2e-auto-catalog` (catalog source empty, resolved by the policy controller).
 
 ## Contributing
 
-When modifying manifests:
-1. Follow the numbered file ordering convention (`01-`, `03-`, `04-`, `05-`, `06-`)
-2. Ensure resource dependencies are documented in file-level comments
-3. Test the full deployment flow on a compatible ACM hub before submitting a PR
-4. Verify OLM operator installation end-to-end (Subscription + CSV + pods), not just ManifestWork application
+When modifying the chart:
+1. Keep resource names in sync across templates and `test/e2e/lib.sh`
+2. Document resource dependencies in file-level comments
+3. Run `make lint` and `make e2e` before submitting a PR
+4. Verify the operator install end to end (OperatorPolicy, Subscription, CSV, a Certificate), not just ManifestWork application

@@ -1,0 +1,41 @@
+apiVersion: addon.open-cluster-management.io/v1beta1
+kind: ClusterManagementAddOn
+metadata:
+  name: cert-manager-addon
+  annotations:
+    # addon-manager creates a ManagedClusterAddOn for every cluster the
+    # Placement selects, and removes it when the cluster leaves the Placement.
+    addon.open-cluster-management.io/lifecycle: addon-manager
+spec:
+  addOnMeta:
+    displayName: cert-manager Add-on
+    description: Installs the OpenShift cert-manager operator on managed clusters for fleet-wide certificate management
+  defaultConfigs:
+    - group: addon.open-cluster-management.io
+      resource: addontemplates
+      name: cert-manager-addon-template
+    # Supplies UPGRADE_APPROVAL to the AddOnTemplate. Must stay a defaultConfig
+    # so every selected cluster gets a value -- an unresolved variable would
+    # be left as a literal and fail the OperatorPolicy upgradeApproval enum on
+    # the managed cluster.
+    - group: addon.open-cluster-management.io
+      resource: addondeploymentconfigs
+      name: cert-manager-addon-config
+      namespace: open-cluster-management
+  installStrategy:
+    type: Placements
+    placements:
+      # Must match the Placement name and namespace in placement.yaml.
+      - name: cert-manager-placement
+        namespace: open-cluster-management
+        # Carried over unchanged from the Fleet rhacm-addon scaffold
+        # (agentic-sdlc workflows/rhacm-addon/reference-implementations/
+        # pipelines-operator). Clusters are already opt-in by label, so the
+        # Placement is the real gate and this only staggers the rollout across
+        # clusters that have opted in.
+        rolloutStrategy:
+          type: Progressive
+          progressive:
+            maxConcurrency: 2
+            minSuccessTime: 5m
+            progressDeadline: 10m

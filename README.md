@@ -1,44 +1,88 @@
 # cert-manager-addon
 
-RHACM add-on that deploys the **OpenShift cert-manager operator** to managed clusters via the Template-based add-on framework, enabling fleet-wide certificate lifecycle management.
+RHACM add-on that installs the **OpenShift cert-manager operator** on selected managed clusters through the template add-on framework, for fleet-wide certificate lifecycle management.
 
-## Overview
+The add-on is a Helm chart with no container image of its own. It is packaged so the ACM installer (multiclusterhub-operator) can ship it as a toggleable component.
 
-This add-on uses the **OLM-only** pattern (no agent Deployment). It installs `openshift-cert-manager-operator` on managed clusters via an OLM Subscription, with placement-based cluster selection and progressive rollout.
+**Status: Technology Preview.** In the ACM installer the component is named `cert-manager-addon-preview` and is disabled by default. The chart directory keeps the name `cert-manager-addon`, so it does not move when the component reaches GA.
 
-### What Gets Deployed to Managed Clusters
+## How it works
 
-- Aggregating ClusterRole (grants work-agent OperatorGroup RBAC)
-- Namespace for OLM resources
-- OperatorGroup
-- OLM Subscription for `openshift-cert-manager-operator` (channel `stable-v1`)
+```
+Hub (namespace open-cluster-management)
+├── ClusterManagementAddOn  cert-manager-addon
+│   ├── defaultConfigs → AddOnTemplate cert-manager-addon-template
+│   ├── defaultConfigs → AddOnDeploymentConfig cert-manager-addon-config
+│   └── installStrategy → Placement cert-manager-placement (progressive, 2 at a time)
+├── Placement               cert-manager-placement   (clusters labeled cert-manager=enabled)
+├── ManagedClusterSetBinding global                  (lets the Placement see all clusters)
+├── AddOnDeploymentConfig   cert-manager-addon-config (UPGRADE_APPROVAL; agentInstallNamespace "")
+└── AddOnTemplate           cert-manager-addon-template
 
-## Quick Start
+Each selected managed cluster (through a ManifestWork)
+├── Role + RoleBindings  open-cluster-management-policies/cert-manager-addon-operatorpolicy-manager
+│                   (lets the work agent manage the OperatorPolicy; kept when the add-on is removed)
+├── Namespace       cert-manager-operator              (kept when the add-on is removed)
+└── OperatorPolicy  open-cluster-management-policies/openshift-cert-manager-operator
+    └── enforced by the GRC config-policy-controller:
+        OperatorGroup + Subscription (channel stable-v1) + CSV in cert-manager-operator
+```
+
+- **Install:** an `OperatorPolicy` (`musthave`, `enforce`) installs `openshift-cert-manager-operator`, following the `mtv-operator` add-on in multiclusterhub-operator. The managed cluster needs the GRC policy add-ons, which ACM enables by default.
+- **Catalog source:** not set, so the policy controller picks the catalog that has the package. This also works on disconnected clusters whose mirrored catalog has a different name. When the ACM installer ships the chart, it exposes `source`, `sourceNamespace`, `channel` and `startingCSV` as chart values.
+- **Health:** the OperatorPolicy `status.compliant` value is reported to the hub as ManifestWork feedback.
+- **Removal:** removing the add-on from a cluster deletes the OperatorPolicy but keeps the operator and the `cert-manager-operator` namespace, so existing Certificates keep working.
+
+## Quick start (standalone)
 
 ```bash
-# Label target clusters
+# Opt clusters in
 oc label managedcluster <cluster-name> cert-manager=enabled
 
-# Apply manifests in order
-oc apply -f manifests/01-namespace.yaml
-oc apply -f manifests/03-placement.yaml
-oc apply -f manifests/04-addontemplate.yaml
-oc apply -f manifests/05-clustermanagementaddon.yaml
+# Install the add-on on the hub
+helm template cert-manager-addon charts/cert-manager-addon | oc apply -f -
 
-# Monitor rollout (AVAILABLE=True means ManifestWork applied, not OLM install complete)
+# Watch the rollout (AVAILABLE=True means the ManifestWork was applied)
 watch -n 5 'oc get managedclusteraddon -A | grep cert-manager-addon'
-
-# Verify OLM operator is fully installed (check per-cluster Subscription/CSV status)
-# See manifests/DEPLOY.md step 6 for details
 ```
+
+To confirm that the operator is actually installed, check the OperatorPolicy compliance (see [docs/deploy.md](docs/deploy.md)).
+
+## Repository layout
+
+| Path | Purpose |
+|------|---------|
+| `charts/cert-manager-addon/` | The add-on chart, consumed by the ACM installer |
+| `test/e2e/` | kind-based end-to-end test (`make e2e`) |
+| `docs/` | Deployment guide, pre-flight checklist, migration and issuer guides |
+
+The chart templates must stay plain YAML (no `{{- if }}` blocks), because the ACM installer chart generator (`stolostron/installer-dev-tools`, `generate-charts.py`) loads and rewrites them as YAML.
+
+## Configuration
+
+- **Cluster selection:** edit the label selector in `templates/placement.yaml`. The default opt-in label is `cert-manager=enabled`.
+- **Rollout:** edit `rolloutStrategy` in `templates/clustermanagementaddon.yaml`.
+- **Upgrade approval:** edit the `UPGRADE_APPROVAL` variable in `templates/addondeploymentconfig.yaml`. `OperatorPolicy.spec.upgradeApproval` accepts only `Automatic` (upgrade InstallPlans approved by the policy controller) or `None` (upgrades left pending and reported through the policy status). There is no `Manual`. The initial install InstallPlan is approved either way. To hold upgrades on part of the fleet, add a second `AddOnDeploymentConfig` with `UPGRADE_APPROVAL: None` and reference it from an extra `installStrategy` placement rather than changing the default.
+- **Channel or catalog:** edit `spec.subscription` of the OperatorPolicy in `templates/addontemplate.yaml`. When the chart is shipped by the ACM installer, use the chart values under `global.openshiftCertManagerOperator` instead.
+
+## Testing
+
+```bash
+make lint        # yamllint + helm lint + helm template
+make e2e         # kind hub + managed cluster, OLM, policy add-ons, full install/opt-out test
+make e2e-cleanup
+```
+
+kind has no `redhat-operators` catalog, so the e2e test points the OperatorPolicy at the community `cert-manager` package from `operatorhubio-catalog`.
+
+Requires **clusteradm v1.4.0 or newer** (the version CI pins). Earlier versions deploy a config-policy-controller without `--enable-operator-policy=true`, which installs the OperatorPolicy CRD but never reconciles the policy. `make e2e-setup` checks for this and fails with an explanation.
 
 ## Documentation
 
 | Document | Description |
 |----------|-------------|
-| [manifests/README.md](manifests/README.md) | Architecture, configuration, and troubleshooting |
-| [manifests/DEPLOY.md](manifests/DEPLOY.md) | Step-by-step deployment guide |
-| [manifests/PRE_FLIGHT_CHECKLIST.md](manifests/PRE_FLIGHT_CHECKLIST.md) | Pre-deployment validation checklist |
+| [docs/deploy.md](docs/deploy.md) | Step-by-step deployment, verification and cleanup |
+| [docs/pre-flight-checklist.md](docs/pre-flight-checklist.md) | Checks before installing |
 | [docs/migration-guide.md](docs/migration-guide.md) | Migrating existing cert-manager installs to the add-on |
 | [docs/issuer-guides.md](docs/issuer-guides.md) | Issuer and ClusterIssuer configuration examples |
 

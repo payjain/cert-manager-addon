@@ -1,0 +1,19 @@
+# Every template must parse as plain YAML. The ACM installer chart generator
+# (stolostron/installer-dev-tools, generate-charts.py) reads each template with
+# yaml.safe_load, rewrites the parsed document and dumps it back, so:
+#   - Helm expressions INSIDE scalar values are fine -- they survive the
+#     round-trip as opaque strings (see the {{CLUSTER_NAME}} refs in
+#     addontemplate.yaml, and .Values.global.namespace in mtv-integrations).
+#   - Line-level Helm control flow ({{- if }} / {{- range }} / {{- end }}) is
+#     NOT -- it is not valid YAML, so safe_load fails and the chart is skipped.
+# The generator injects any control flow the MCH operator needs itself, after
+# the parse step.
+#
+# The generator adds what the MCH operator needs:
+# - namespaces "open-cluster-management" become
+#   {{ default "open-cluster-management" .Values.global.namespace }}
+# - the OperatorPolicy subscription fields become
+#   .Values.global.openshiftCertManagerOperator.subscription.*, with the
+#   current values as defaults, so a hub can override channel or catalog source.
+global:
+  namespace: open-cluster-management

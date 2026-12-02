@@ -1,0 +1,30 @@
+# Per-placement knobs for the add-on (ACM-42688 AC2).
+#
+# UPGRADE_APPROVAL feeds the OperatorPolicy's spec.upgradeApproval in
+# addontemplate.yaml. The OperatorPolicy API accepts only "Automatic" or
+# "None" -- there is no "Manual":
+#   Automatic  upgrade InstallPlans are approved by the policy controller
+#   None       upgrade InstallPlans are left pending; the OperatorPolicy
+#              reports them, which is the "approval warning" surface
+# The initial install InstallPlan is approved either way, so switching to
+# None holds upgrades without blocking the first install.
+#
+# To hold upgrades on a subset of the fleet, create a second
+# AddOnDeploymentConfig with UPGRADE_APPROVAL=None and reference it from an
+# additional installStrategy placement rather than editing this default.
+#
+# agentInstallNamespace must stay empty. The add-on framework relocates every
+# namespaced manifest in an AddOnTemplate into the agent install namespace as
+# soon as an AddOnDeploymentConfig sets one, which would move the
+# OperatorPolicy and its RBAC out of open-cluster-management-policies and
+# break both. Same reason mtv-integrations pins it to "".
+apiVersion: addon.open-cluster-management.io/v1alpha1
+kind: AddOnDeploymentConfig
+metadata:
+  name: cert-manager-addon-config
+  namespace: open-cluster-management
+spec:
+  agentInstallNamespace: ""
+  customizedVariables:
+    - name: UPGRADE_APPROVAL
+      value: Automatic

@@ -1,0 +1,9 @@
+# A Placement only sees clusters from ManagedClusterSets bound to its namespace.
+# Binds the global set (all clusters) so the Placement label decides.
+apiVersion: cluster.open-cluster-management.io/v1beta2
+kind: ManagedClusterSetBinding
+metadata:
+  name: global
+  namespace: open-cluster-management
+spec:
+  clusterSet: global

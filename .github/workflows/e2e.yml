@@ -1,0 +1,86 @@
+name: E2E
+
+on:
+  pull_request:
+    paths:
+      - 'charts/**'
+      - 'test/e2e/**'
+      - 'Makefile'
+      - '.github/workflows/e2e.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'charts/**'
+      - 'test/e2e/**'
+  workflow_dispatch:
+
+env:
+  KIND_VERSION: v0.30.0
+  CLUSTERADM_VERSION: v1.4.0
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Install helm
+        uses: azure/setup-helm@v4
+
+      # Install into a directory the runner owns: /usr/local/bin already has a
+      # root-owned kind binary on GitHub's images, so writing there fails.
+      - name: Install kind
+        run: |
+          mkdir -p "${HOME}/bin"
+          curl -fsSLo "${HOME}/bin/kind" "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          chmod +x "${HOME}/bin/kind"
+          echo "${HOME}/bin" >> "${GITHUB_PATH}"
+
+      - name: Install clusteradm
+        run: |
+          curl -fsSL "https://github.com/open-cluster-management-io/clusteradm/releases/download/${CLUSTERADM_VERSION}/clusteradm_linux_amd64.tar.gz" \
+            | tar xz -C "${HOME}/bin" clusteradm
+
+      - name: Show tool versions
+        run: |
+          kind version
+          clusteradm version
+          helm version --short
+          jq --version
+
+      - name: Set up hub, managed cluster and OLM
+        run: make e2e-setup
+
+      # Step 1
+      - name: Validate manifests against the hub
+        run: make test-validate
+
+      # Step 2
+      - name: Deploy addon and verify cert-manager
+        run: make test-e2e
+
+      # Step 3
+      - name: Same with an empty catalog source (disconnected-install default)
+        run: make test-e2e-auto-catalog
+
+      - name: Dump state on failure
+        if: failure()
+        run: |
+          set +e
+          # Nothing to dump if the failure came before the cluster existed.
+          kubectl config use-context "kind-cert-manager-addon-e2e" || exit 0
+          kubectl get managedcluster,clustermanagementaddon,addontemplate -o wide
+          kubectl -n open-cluster-management get placement,placementdecision,managedclustersetbinding -o yaml
+          kubectl -n cluster1 get managedclusteraddon,manifestwork -o yaml
+          kubectl -n open-cluster-management-policies get operatorpolicy -o yaml
+          kubectl -n cert-manager-operator get operatorgroup,subscription,installplan,csv -o yaml
+          kubectl get pods -A
+          kubectl -n open-cluster-management-hub logs deploy/cluster-manager-addon-manager-controller --tail=200
+          kubectl -n open-cluster-management-agent logs deploy/klusterlet-work-agent --tail=200
+          kubectl -n olm logs deploy/catalog-operator --tail=200
+          kubectl -n open-cluster-management-agent-addon logs deploy/config-policy-controller --tail=200
+          exit 0

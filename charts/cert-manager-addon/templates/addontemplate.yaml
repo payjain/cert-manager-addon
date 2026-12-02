@@ -1,0 +1,134 @@
+# Resources applied to each selected managed cluster through a ManifestWork.
+#
+# The cert-manager operator is installed by an OperatorPolicy, which the GRC
+# config-policy-controller on the managed cluster enforces. This follows the
+# mtv-operator and kubevirt-hyperconverged add-ons in stolostron/mtv-integrations.
+#
+# Namespaces are kept as written. The add-on framework relocates namespaced
+# manifests only when an AddOnDeploymentConfig sets agentInstallNamespace;
+# cert-manager-addon-config deliberately pins it to "" so the OperatorPolicy
+# and its RBAC stay in open-cluster-management-policies.
+#
+# Manifests annotated with addon.open-cluster-management.io/deletion-orphan are
+# left on the cluster when the add-on is removed. The add-on framework builds the
+# ManifestWork delete option from this annotation; agentSpec.deleteOption in an
+# AddOnTemplate is not used.
+apiVersion: addon.open-cluster-management.io/v1alpha1
+kind: AddOnTemplate
+metadata:
+  name: cert-manager-addon-template
+spec:
+  addonName: cert-manager-addon
+  agentSpec:
+    workload:
+      manifests:
+        # Lets the work agent manage the OperatorPolicy below. Neither the
+        # klusterlet nor the GRC add-ons give the work agent access to policy
+        # resources, so each add-on that ships an OperatorPolicy brings this
+        # (same pattern as the kubevirt-hyperconverged add-on). The name is
+        # unique to this add-on so removing another add-on cannot remove it.
+        #
+        # Kept on removal: deleting it together with the OperatorPolicy could
+        # leave the agent unable to delete the policy, and removal (or cluster
+        # detach) would hang.
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: cert-manager-addon-operatorpolicy-manager
+            namespace: open-cluster-management-policies
+            annotations:
+              addon.open-cluster-management.io/deletion-orphan: ""
+          rules:
+            - apiGroups: ["policy.open-cluster-management.io"]
+              resources: ["operatorpolicies"]
+              verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+        # Work agent of a klusterlet in the default install mode.
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: cert-manager-addon-operatorpolicy-manager
+            namespace: open-cluster-management-policies
+            annotations:
+              addon.open-cluster-management.io/deletion-orphan: ""
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: cert-manager-addon-operatorpolicy-manager
+          subjects:
+            - kind: ServiceAccount
+              name: klusterlet-work-sa
+              namespace: open-cluster-management-agent
+
+        # Work agent of a klusterlet in hosted mode. The CLUSTER_NAME variable is
+        # filled in by the add-on framework; the backtick quoting makes Helm
+        # output it unchanged.
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: cert-manager-addon-operatorpolicy-manager-hosted
+            namespace: open-cluster-management-policies
+            annotations:
+              addon.open-cluster-management.io/deletion-orphan: ""
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: cert-manager-addon-operatorpolicy-manager
+          subjects:
+            - kind: ServiceAccount
+              name: klusterlet-{{ `{{CLUSTER_NAME}}` }}-work-sa
+              namespace: open-cluster-management-{{ `{{CLUSTER_NAME}}` }}
+
+        # Standard namespace for the Red Hat cert-manager operator. Kept on
+        # removal so the operator, and the Certificates that depend on it, keep
+        # working. The OperatorPolicy itself is deleted, which leaves the
+        # Subscription and CSV in place.
+        - apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: cert-manager-operator
+            annotations:
+              addon.open-cluster-management.io/deletion-orphan: ""
+
+        # No operatorGroup is set, so the policy reuses an existing
+        # OperatorGroup in cert-manager-operator, or creates an AllNamespaces
+        # one when there is none.
+        #
+        # source and sourceNamespace are left out, so the controller picks the
+        # catalog that has the package. That also covers disconnected clusters
+        # with a mirrored catalog under a different name. The ACM installer adds
+        # them back as chart values so a hub can set them explicitly.
+        - apiVersion: policy.open-cluster-management.io/v1beta1
+          kind: OperatorPolicy
+          metadata:
+            name: openshift-cert-manager-operator
+            namespace: open-cluster-management-policies
+          spec:
+            complianceType: musthave
+            remediationAction: enforce
+            severity: medium
+            subscription:
+              channel: stable-v1
+              name: openshift-cert-manager-operator
+              namespace: cert-manager-operator
+            # Supplied by the AddOnDeploymentConfig customizedVariable (AC2).
+            # Because this is already a Helm expression, the installer
+            # generator leaves it alone and does NOT also expose it as
+            # .Values.global.openshiftCertManagerOperator.upgradeApproval --
+            # per-cluster AddOnDeploymentConfig control and a hub-wide chart
+            # override are mutually exclusive on this field. See open question
+            # 3 in the onboarding request.
+            upgradeApproval: '{{ `{{UPGRADE_APPROVAL}}` }}'
+
+    # Report whether the operator is installed and healthy back to the hub.
+    manifestConfigs:
+      - resourceIdentifier:
+          group: policy.open-cluster-management.io
+          resource: operatorpolicies
+          name: openshift-cert-manager-operator
+          namespace: open-cluster-management-policies
+        feedbackRules:
+          - type: JSONPaths
+            jsonPaths:
+              - name: compliant
+                path: .status.compliant
