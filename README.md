@@ -32,6 +32,7 @@ Each selected managed cluster (through a ManifestWork)
 - **Catalog source:** not set, so the policy controller picks the catalog that has the package. This also works on disconnected clusters whose mirrored catalog has a different name. When the ACM installer ships the chart, it exposes `source`, `sourceNamespace`, `channel` and `startingCSV` as chart values.
 - **Health:** the OperatorPolicy `status.compliant` value is reported to the hub as ManifestWork feedback.
 - **Removal:** removing the add-on from a cluster deletes the OperatorPolicy but keeps the operator and the `cert-manager-operator` namespace, so existing Certificates keep working.
+- **OLM v0 required:** OperatorPolicy drives the OLM v0 APIs (`operators.coreos.com`: Subscription, OperatorGroup, CSV) and has no OLM v1 (`ClusterExtension`) support, so managed clusters need OLM v0. Clusters with only OLM v1 are not supported yet; the mtv-operator and kubevirt-hyperconverged add-ons have the same limitation.
 
 ## Quick start (standalone)
 

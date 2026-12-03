@@ -60,6 +60,10 @@ The add-on installs the operator through an OperatorPolicy, which the GRC config
 
 Run per target cluster, with its own kubeconfig context.
 
+- [ ] OLM v0 is available (the add-on does not support clusters with only OLM v1)
+  ```bash
+  oc --context=<managed-cluster-context> get crd subscriptions.operators.coreos.com clusterserviceversions.operators.coreos.com
+  ```
 - [ ] The package is available from a catalog
   ```bash
   oc --context=<managed-cluster-context> get packagemanifest openshift-cert-manager-operator
