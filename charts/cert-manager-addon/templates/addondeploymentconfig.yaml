@@ -1,0 +1,18 @@
+apiVersion: addon.open-cluster-management.io/v1alpha1
+kind: AddOnDeploymentConfig
+metadata:
+  name: cert-manager-addon-config
+  namespace: '{{ .Values.global.namespace }}'
+spec:
+  agentInstallNamespace: cert-manager-operator
+  customizedVariables:
+    - name: OPERATOR_PACKAGE
+      value: openshift-cert-manager-operator
+    - name: CHANNEL
+      value: stable-v1
+    - name: CATALOG_SOURCE
+      value: redhat-operators
+    - name: CATALOG_SOURCE_NAMESPACE
+      value: openshift-marketplace
+    - name: UPGRADE_APPROVAL
+      value: Automatic
