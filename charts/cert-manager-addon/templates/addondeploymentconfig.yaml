@@ -1,4 +1,4 @@
-apiVersion: addon.open-cluster-management.io/v1alpha1
+apiVersion: addon.open-cluster-management.io/v1beta1
 kind: AddOnDeploymentConfig
 metadata:
   name: cert-manager-addon-config
@@ -6,6 +6,10 @@ metadata:
 spec:
   agentInstallNamespace: cert-manager-operator
   customizedVariables:
+    - name: OPERATOR_GROUP_NAME
+      value: cert-manager-operator
+    - name: SUBSCRIPTION_NAME
+      value: openshift-cert-manager-operator
     - name: OPERATOR_PACKAGE
       value: openshift-cert-manager-operator
     - name: CHANNEL

@@ -1,0 +1,22 @@
+# Proposed entry for backplane-operator hack/bundle-automation/charts-config.yaml.
+# hack/installer-lint.sh runs the installer generator with it.
+mce-release-version: '5.1'
+components:
+  - repo_name: "cert-manager-addon"
+    github_ref: "https://github.com/stolostron/cert-manager-addon.git"
+    branch: "backplane-5.1"
+    charts:
+      - name: "cert-manager-addon"
+        chart-path: "charts/cert-manager-addon"
+        always-or-toggle: "toggle"
+        imageMappings: {}
+        skipRBACOverrides: true
+        updateChartVersion: true
+        escape-template-variables:
+          - "OPERATOR_GROUP_NAME"
+          - "SUBSCRIPTION_NAME"
+          - "OPERATOR_PACKAGE"
+          - "CHANNEL"
+          - "CATALOG_SOURCE"
+          - "CATALOG_SOURCE_NAMESPACE"
+          - "UPGRADE_APPROVAL"

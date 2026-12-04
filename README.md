@@ -9,12 +9,12 @@ The add-on is a Helm chart with no container image of its own. It is packaged so
 ## How it works
 
 ```
-Hub (namespace open-cluster-management; the MCE namespace when shipped by MCE)
+Hub (the MCE namespace, multicluster-engine by default)
 ├── ClusterManagementAddOn  cert-manager-addon
 │   ├── defaultConfigs → AddOnTemplate cert-manager-addon-template
 │   ├── defaultConfigs → AddOnDeploymentConfig cert-manager-addon-config
 │   └── installStrategy → Placement global (open-cluster-management-global-set), rollout All
-├── AddOnDeploymentConfig   cert-manager-addon-config (Subscription variables; agentInstallNamespace cert-manager-operator)
+├── AddOnDeploymentConfig   cert-manager-addon-config (namespace, names and Subscription settings as variables)
 └── AddOnTemplate           cert-manager-addon-template
 
 Every managed cluster (through a ManifestWork; only the namespace is kept when the add-on is removed)
@@ -27,30 +27,22 @@ Every managed cluster (through a ManifestWork; only the namespace is kept when t
 ```
 
 - **Rollout:** the same install strategy as the managed-serviceaccount add-on: the `global` Placement in `open-cluster-management-global-set`, rollout `All`. Enabling the MCE component installs the operator on every managed cluster; disabling it removes the add-on from all of them. There is no per-cluster opt-out: addon-manager recreates a deleted `ManagedClusterAddOn`.
-- **Install:** a plain OLM v0 OperatorGroup and Subscription. The managed cluster needs only the klusterlet and OLM; there is no dependency on GRC, which MCE does not ship.
+- **Install:** a plain OLM v0 OperatorGroup and Subscription. The managed cluster needs only the klusterlet and OLM.
 - **Settings:** package, channel, catalog source and install plan approval come from AddOnDeploymentConfig variables, the same pattern as the fleet-navigation add-on, so they can differ per cluster (see [Configuration](#configuration)).
 - **Health:** the Subscription `status.state` and `status.installedCSV` are reported to the hub as ManifestWork feedback.
 - **Removal:** disabling the component keeps the operator namespace and deletes the Subscription, OperatorGroup and work-agent ClusterRole.
 - **OLM v0 required:** the add-on uses the OLM v0 APIs (`operators.coreos.com`). Clusters with only OLM v1 (`ClusterExtension`) are not supported yet.
 
-## Quick start (standalone)
+## Install
 
-```bash
-# Install the add-on on the hub. It rolls out to every managed cluster.
-helm template cert-manager-addon charts/cert-manager-addon | oc apply -f -
-
-# Watch the rollout (AVAILABLE=True means the ManifestWork was applied)
-watch -n 5 'oc get managedclusteraddon -A | grep cert-manager-addon'
-```
-
-To confirm that the operator is actually installed, check the Subscription state (see [docs/deploy.md](docs/deploy.md)).
+Enable the MCE component `cert-manager-addon-preview` (see [docs/deploy.md](docs/deploy.md)). To confirm that the operator is installed, check the Subscription state reported to the hub (deploy.md step 4); `ManagedClusterAddOn Available=True` only means the ManifestWork was applied.
 
 ## Repository layout
 
 | Path | Purpose |
 |------|---------|
 | `charts/cert-manager-addon/` | The add-on chart, consumed by the MCE installer |
-| `test/e2e/` | end-to-end tests, run against a real ACM/MCE hub (`make e2e`) |
+| `test/e2e/` | end-to-end test, run by hand against a real OpenShift hub with MCE (`make e2e`) |
 | `docs/` | Deployment guide, pre-flight checklist, migration and issuer guides |
 
 The chart templates must stay plain YAML (no `{{- if }}` blocks), because the installer chart generator (`stolostron/installer-dev-tools`, `generate-charts.py`) loads and rewrites them as YAML.
@@ -58,16 +50,16 @@ The chart templates must stay plain YAML (no `{{- if }}` blocks), because the in
 ## Configuration
 
 - **Cluster selection:** every managed cluster in the `global` ClusterSet, as for managed-serviceaccount. To stop the add-on, disable the MCE component (or delete the ClusterManagementAddOn when installed standalone).
-- **Subscription settings:** the default AddOnDeploymentConfig `cert-manager-addon-config` sets `OPERATOR_PACKAGE` (`openshift-cert-manager-operator`), `CHANNEL` (`stable-v1`), `CATALOG_SOURCE` (`redhat-operators`), `CATALOG_SOURCE_NAMESPACE` (`openshift-marketplace`) and `UPGRADE_APPROVAL` (`Automatic`; `Manual` leaves every InstallPlan, including the first install, pending until it is approved on the managed cluster). When the chart is shipped by MCE, don't edit the default config; the installer reconciles it back. To use other values on some clusters (for example a mirrored catalog on disconnected clusters), create another AddOnDeploymentConfig with **all five** variables and add it to those clusters' ManagedClusterAddOn `spec.configs`. See [docs/deploy.md](docs/deploy.md#other-subscription-settings-for-some-clusters).
+- **Variables:** the default AddOnDeploymentConfig `cert-manager-addon-config` sets `agentInstallNamespace` (`cert-manager-operator`, the operator namespace) and the variables `OPERATOR_GROUP_NAME` (`cert-manager-operator`), `SUBSCRIPTION_NAME` (`openshift-cert-manager-operator`), `OPERATOR_PACKAGE` (`openshift-cert-manager-operator`), `CHANNEL` (`stable-v1`), `CATALOG_SOURCE` (`redhat-operators`), `CATALOG_SOURCE_NAMESPACE` (`openshift-marketplace`) and `UPGRADE_APPROVAL` (`Automatic`; `Manual` leaves every InstallPlan, including the first install, pending until it is approved on the managed cluster). When the chart is shipped by MCE, don't edit the default config; the installer reconciles it back. To use other values on some clusters (for example a mirrored catalog on disconnected clusters), create another AddOnDeploymentConfig with `agentInstallNamespace` and **all seven** variables, and add it to those clusters' ManagedClusterAddOn `spec.configs`. See [docs/deploy.md](docs/deploy.md#other-subscription-settings-for-some-clusters).
 
 ## Design notes
 
 These explain choices in the chart templates, which stay free of comments because they are applied to managed clusters.
 
 - **Plain OLM v0 OperatorGroup and Subscription.** The managed cluster needs only the klusterlet and OLM.
-- **Work-agent ClusterRole.** The work agent is bound to the Kubernetes `admin` role. On OpenShift, OLM's `aggregate-olm-edit` adds create/update/delete on `subscriptions` to `admin`, and `aggregate-olm-view` adds only get/list/watch on `operatorgroups`. Nothing lets the agent create an OperatorGroup, so the chart ships a ClusterRole labelled `open-cluster-management.io/aggregate-to-work: "true"`, which the klusterlet aggregates into the work agent's role in default and hosted mode (the fleet-navigation add-on uses the same label).
-- **Configurable operator namespace** (the managed-serviceaccount pattern). The template writes the default, `cert-manager-operator` (the namespace Red Hat documents for this operator), and the AddOnDeploymentConfig sets the same value as `agentInstallNamespace`. A config with another `agentInstallNamespace` makes the add-on framework rename the Namespace and move the OperatorGroup and Subscription into it. The feedback rule matches the Subscription in any namespace (`namespace: '*'`). `agentInstallNamespace` must always be set: the API defaults an omitted value to `open-cluster-management-agent-addon`. Use a namespace dedicated to the operator.
-- **`AddOnDeploymentConfig` as a `defaultConfig`.** Every cluster must get values for all five variables; a variable with no value is applied literally and the Subscription fails.
+- **Work-agent ClusterRole.** The work agent is bound to the Kubernetes `admin` role. On OpenShift, OLM's `aggregate-olm-edit` adds create/update/delete on `subscriptions` to `admin`, and `aggregate-olm-view` adds only get/list/watch on `operatorgroups`. So the agent can already manage the Subscription but not create an OperatorGroup (measured on an ACM-provisioned work agent with no add-on ClusterRole: `subscriptions` yes, `operatorgroups` no, not cluster-admin). The chart ships a ClusterRole for `operatorgroups` only, labelled `open-cluster-management.io/aggregate-to-work: "true"`, which the klusterlet aggregates into the work agent's role in default and hosted mode (the fleet-navigation add-on uses the same label).
+- **The namespace comes from `agentInstallNamespace`; the names are variables.** There is no agent, but `agentInstallNamespace` is how the template framework sets the namespace: it renames the Namespace manifest to that value and puts every namespaced manifest (the OperatorGroup and Subscription) in it. A template variable cannot be used for `metadata.namespace`, because the AddOnTemplate API validates it as a namespace name. The field must be set: an empty value keeps the namespace written in the template, and an omitted one defaults to `open-cluster-management-agent-addon`. The OperatorGroup and Subscription names are variables (`OPERATOR_GROUP_NAME`, `SUBSCRIPTION_NAME`), so a cluster can match an existing install's names. The feedback rule matches the Subscription by wildcard (`name: '*'`, `namespace: '*'`); it is the only Subscription in the ManifestWork. Use a namespace dedicated to the operator.
+- **`AddOnDeploymentConfig` as a `defaultConfig`.** Every cluster must get values for all seven variables; a variable with no value is applied literally and the Subscription fails.
 - **AllNamespaces OperatorGroup** (empty `spec`): the only install mode the Red Hat cert-manager operator supports.
 - **Removal keeps namespaces, deletes the rest** (per review). The operator namespace carries the add-on namespace label (`addon.open-cluster-management.io/namespace: 'true'`) and `addon.open-cluster-management.io/deletion-orphan`, as managed-serviceaccount's namespace does; the ClusterRole, OperatorGroup and Subscription carry no annotation, so removing the add-on deletes them. The add-on framework builds the ManifestWork delete option from this annotation (`agentSpec.deleteOption` in an AddOnTemplate is not used). The add-on does not delete the cert-manager CRDs or Certificate objects.
 - **Install state reported to the hub.** The Subscription `status.state` and `status.installedCSV` come back as ManifestWork feedback.
@@ -76,32 +68,34 @@ These explain choices in the chart templates, which stay free of comments becaus
 ## Testing
 
 ```bash
-make check       # offline: yamllint + helm lint + helm template + chart structure tests
+make check       # offline: yamllint + helm lint + helm template + the MCE installer's chart generator
 ```
 
-`make check` is what CI runs. Everything else needs a real ACM or MCE hub -- the suite provisions nothing, so point it at a hub you already have:
+`make check` is what CI runs. `make installer-lint` runs `generate-charts.py` from `stolostron/installer-dev-tools` with the proposed charts-config entry (`hack/charts-config-entry.yaml`), the way backplane-operator pulls the chart, then renders the generated chart with the MCE namespace and checks that every AddOnTemplate variable survived. The end-to-end test needs a real OpenShift hub with MCE and the `redhat-operators` catalog. It provisions nothing, and one kubeconfig is enough: the hub is also the managed cluster (`local-cluster`).
 
 ```bash
-export HUB_CONTEXT=<kubectl context for the hub>
-export MANAGED_CLUSTER=local-cluster     # ManagedCluster to install on
-export SPOKE_CONTEXT=$HUB_CONTEXT        # context for that cluster
+export HUB_KUBECONFIG=<kubeconfig of the OpenShift hub>
 
-make preflight   # hub reachable, add-on CRDs, OLM, catalog carries the package
-make e2e         # preflight + validate + install, opt-out, adoption,
-                 # per-cluster Manual approval, disable, migration conflict
+make preflight   # OpenShift + MCE on the hub, OLM and the package on the managed cluster
+make e2e         # preflight + server-side dry-run + the e2e test
 ```
 
-Hosted mode needs a cluster already imported with `import.open-cluster-management.io/klusterlet-deploy-mode: Hosted` (see [docs/deploy.md](docs/deploy.md)):
+`make e2e` applies this repository's chart (the `cert-manager-addon-preview` MCE component must be disabled) and checks that:
 
-```bash
-export HOSTED_CLUSTER=<ManagedCluster name>
-export HOSTED_CONTEXT=<kubectl context for it>
-make test-e2e-hosted
-```
+1. the add-on reaches the managed cluster with no per-cluster step (global Placement)
+2. the namespace, OperatorGroup and Subscription names and the Subscription settings come from the AddOnDeploymentConfig
+3. the work-agent ClusterRole grants `operatorgroups` only
+4. the operator installs from `redhat-operators` (Subscription `AtLatestKnown`, CSV `Succeeded`) and its state reaches the hub
+5. cert-manager issues a Certificate
+6. removing the add-on keeps the namespace and deletes the Subscription, OperatorGroup and ClusterRole
 
-`make test-validate` creates nothing and is safe to point at a live hub. The other targets install the operator on the target cluster, and by design opting out leaves it in place, so clean up afterwards if that matters.
+Options:
 
-These tests used to run on kind. That was dropped: a kind cluster has no `redhat-operators` catalog and no GRC add-ons, so it could not represent the target environment, and it hid defects that only showed up on a real ACM hub.
+- `MANAGED_CLUSTER=<name> MANAGED_KUBECONFIG=<kubeconfig>`: run against another managed cluster, for example one imported in Hosted mode.
+- `INSTALL_METHOD=mce`: enable and disable the MCE component instead of applying the chart, to test what MCE ships.
+- `KEEP_OPERATOR=true`: keep the operator installed at the end. By default a passing run deletes the operator's CSV and namespace. A failing run leaves everything in place for debugging.
+
+`make test-validate` creates nothing on the hub and is safe to point at a live hub.
 
 ## Documentation
 

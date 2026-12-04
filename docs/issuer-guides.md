@@ -95,7 +95,6 @@ spec:
                     ingressClassName: openshift-default
 ```
 
-Alternatively, use an ACM Policy with `musthave` enforcement to ensure the ClusterIssuer exists on target clusters.
 
 ### Security Considerations
 

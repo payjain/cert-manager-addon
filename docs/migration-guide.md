@@ -1,7 +1,8 @@
 # Migrating to the cert-manager Add-on
 
 This guide covers migrating managed clusters that already have cert-manager
-installed (manually, via Policy, or via Helm) to the cert-manager add-on.
+installed (manually, from the OperatorHub console, or via Helm) to the
+cert-manager add-on.
 
 The add-on installs `openshift-cert-manager-operator` with OperatorGroup
 `cert-manager-operator` and Subscription `openshift-cert-manager-operator` in
@@ -40,10 +41,7 @@ Record the existing Subscription namespace and CSV name for each cluster.
   Otherwise OLM sees two OperatorGroups in the namespace, or two Subscriptions
   for the package, and stops resolving.
 
-## 2. Migration Path A: Manual / Direct Installation
-
-Use this path when cert-manager was installed directly via `oc apply`,
-OperatorHub UI, or Helm chart (no ACM Policy managing it).
+## 2. Migration Steps
 
 ### Step 1: Remove the existing Subscription (per managed cluster)
 
@@ -81,7 +79,7 @@ oc --context=$CLUSTER_CTX get certificates -A
 The add-on rolls out to **every** managed cluster at once (the `global` Placement, as for managed-serviceaccount). Finish steps 1 and 2 on all clusters that have an existing install before you enable it.
 
 ```bash
-# Enable the MCE component (or, standalone: helm template ... | oc apply -f -)
+oc patch multiclusterengine multiclusterengine --type=merge -p '{"spec":{"overrides":{"components":[{"name":"cert-manager-addon-preview","enabled":true}]}}}'
 
 # Verify the add-on is applied on a cluster (AVAILABLE=True)
 oc get managedclusteraddon -n <cluster-name> cert-manager-addon
@@ -92,62 +90,7 @@ oc get managedclusteraddon -n <cluster-name> cert-manager-addon
 The new operator installation picks up existing CRDs and Certificate
 resources. No re-issuance occurs unless certificates are near expiry.
 
-## 3. Migration Path B: Policy-Based Installation
-
-Use this path when cert-manager is deployed via an ACM Policy that creates
-and enforces a Subscription on managed clusters.
-
-### Step 1: Disable the Policy (on hub)
-
-```bash
-# Option A: Set the Policy to inform-only (stops enforcement)
-oc patch policy <cert-manager-policy-name> -n <policy-namespace> \
-  --type merge -p '{"spec":{"remediationAction":"inform"}}'
-
-# Option B: Delete the Policy entirely
-oc delete policy <cert-manager-policy-name> -n <policy-namespace>
-```
-
-If using a PolicySet or PlacementBinding, remove those as well:
-
-```bash
-oc delete placementbinding <binding-name> -n <policy-namespace>
-```
-
-### Step 2: Remove existing Subscriptions on managed clusters
-
-After the Policy is disabled, remove the Subscription and CSV from each
-managed cluster (same commands as Path A, Step 1).
-
-ManagedCluster resource names do not always match kubeconfig context names.
-Build an explicit mapping before running the cleanup loop:
-
-```bash
-# Build a cluster-name → kubeconfig-context mapping.
-# Replace the context values with the actual context names from your kubeconfig.
-declare -A CLUSTER_CTX_MAP=(
-  ["cluster1"]="cluster1-context"
-  ["cluster2"]="cluster2-context"
-  # Add one entry per managed cluster
-)
-
-EXISTING_NS="openshift-operators"  # adjust if your Policy used a different namespace
-
-for cluster in "${!CLUSTER_CTX_MAP[@]}"; do
-  ctx="${CLUSTER_CTX_MAP[$cluster]}"
-  echo "=== $cluster (context: $ctx) ==="
-  oc --context=$ctx delete subscriptions.operators.coreos.com -n $EXISTING_NS \
-    openshift-cert-manager-operator --ignore-not-found
-  CSV=$(oc --context=$ctx get csv -n $EXISTING_NS -o name 2>/dev/null | grep cert-manager)
-  [ -n "$CSV" ] && oc --context=$ctx delete $CSV -n $EXISTING_NS
-done
-```
-
-### Step 3: Enable the add-on (on hub)
-
-Enable the MCE component once the Policy is disabled and steps 1 and 2 are done on every cluster. The add-on rolls out to all managed clusters; there is no per-cluster selection.
-
-## 4. Post-Migration Verification
+## 3. Post-Migration Verification
 
 Run after the add-on reports AVAILABLE=True.
 
@@ -192,16 +135,16 @@ oc get manifestwork -n <cluster-name> -l open-cluster-management.io/addon-name=c
 # state should be "AtLatestKnown"
 ```
 
-## 5. Rollback
+## 4. Rollback
 
 If the migration fails, revert to the previous installation method.
 
 ### Step 1: Remove the add-on (on hub)
 
-The add-on cannot be removed from a single cluster: addon-manager recreates a deleted ManagedClusterAddOn. Disable the MCE component (or, standalone, delete the ClusterManagementAddOn), which removes it from all clusters:
+The add-on cannot be removed from a single cluster: addon-manager recreates a deleted ManagedClusterAddOn. Disable the MCE component, which removes it from all clusters:
 
 ```bash
-oc delete clustermanagementaddon cert-manager-addon   # standalone install only
+oc patch multiclusterengine multiclusterengine --type=merge -p '{"spec":{"overrides":{"components":[{"name":"cert-manager-addon-preview","enabled":false}]}}}'
 ```
 
 ### Step 2: Wait for cleanup
@@ -226,10 +169,6 @@ ORIGINAL_NS="openshift-operators"  # use your original namespace
 
 # Re-create the Subscription
 oc --context=$CLUSTER_CTX apply -f <your-original-subscription.yaml>
-
-# Or re-enable the Policy (if using Path B)
-oc patch policy <cert-manager-policy-name> -n <policy-namespace> \
-  --type merge -p '{"spec":{"remediationAction":"enforce"}}'
 ```
 
 Existing CRDs and Certificate resources are not affected by this rollback.

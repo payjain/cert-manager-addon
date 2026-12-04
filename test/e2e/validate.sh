@@ -1,23 +1,22 @@
 #!/usr/bin/env bash
-# Step 1: server-side validation of the rendered chart against a real OCM hub.
+# Step 1: server-side validation of the rendered chart against the OpenShift hub
+# with MCE, and of the AddOnTemplate manifests against the managed cluster.
 # Catches unknown fields, wrong enum values and schema errors that YAML lint
 # cannot see. Creates nothing that it does not also remove on exit.
-#
-# Needs: a hub created by setup.sh (or any OCM hub in HUB_CONTEXT), helm.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 rendered="$(mktemp)"
 
 # A server-side dry-run of namespaced objects needs their namespace to exist,
-# so this script may have to create it. Undo that on exit -- including on
+# so this script may have to create it. Undo that on exit, and wait for the deletion so the next script starts clean -- including on
 # failure -- so the script really does leave nothing behind. This is the one
 # step that is safe to point at a live hub, so it must not mutate it.
 created_operator_ns=false
 cleanup() {
   rm -f "${rendered}"
   if [[ "${created_operator_ns}" == true ]]; then
-    spoke delete namespace "${OPERATOR_NS}" --wait=false >/dev/null 2>&1 || true
+    spoke delete namespace "${OPERATOR_NS}" --wait=true --timeout=180s >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT

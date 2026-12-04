@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
-# Step 0: check that the target hub can run this suite, before anything is
-# applied. Nothing is created.
-#
-# Replaces the old kind-provisioning setup: against a real ACM/MCE hub the
-# cluster, OLM and the operator catalog already exist, so the useful thing is
-# to confirm they are what the add-on needs and fail fast with a clear reason
-# if not.
+# Step 0: check that the OpenShift hub and managed cluster can run this suite,
+# before anything is applied. Nothing is created.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-log "Hub: ${HUB_CONTEXT}"
-hub cluster-info >/dev/null 2>&1 || fail "cannot reach the hub with context '${HUB_CONTEXT}'"
-pass "hub is reachable"
+log "Hub (${HUB_KUBECONFIG})"
+ocp="$(hub get clusterversion version -o jsonpath='{.status.desired.version}' 2>/dev/null || true)"
+[[ -n "${ocp}" ]] || fail "cannot reach the hub, or it is not OpenShift (no ClusterVersion)"
+pass "hub is OpenShift ${ocp}"
 
-mch="$(hub get multiclusterhub -A -o jsonpath='{.items[0].status.currentVersion}' 2>/dev/null || true)"
 mce="$(hub get multiclusterengine -o jsonpath='{.items[0].status.currentVersion}' 2>/dev/null || true)"
-[[ -n "${mch}${mce}" ]] || fail "no MultiClusterHub or MultiClusterEngine found; this is not an ACM/MCE hub"
-pass "ACM/MCE present (MCH='${mch:-none}' MCE='${mce:-none}')"
+[[ -n "${mce}" ]] || fail "no MultiClusterEngine found on the hub"
+pass "MCE ${mce} installed, namespace ${MCE_NS}"
+
+component="$(mce_component_enabled)"
+if [[ "${INSTALL_METHOD}" == chart && "${component}" == true ]]; then
+  fail "MCE component ${MCE_COMPONENT} is enabled; disable it to test this repository's chart, or use INSTALL_METHOD=mce"
+fi
+pass "MCE component ${MCE_COMPONENT} enabled='${component:-unset}' (install method ${INSTALL_METHOD})"
 
 log "Add-on framework"
 for crd in clustermanagementaddons.addon.open-cluster-management.io \
@@ -35,7 +36,9 @@ avail="$(hub get managedcluster "${MANAGED_CLUSTER}" \
 [[ "${avail}" == "True" ]] || fail "ManagedCluster '${MANAGED_CLUSTER}' is not Available (got '${avail:-unknown}')"
 pass "ManagedCluster ${MANAGED_CLUSTER} is Available"
 
-log "OLM on ${MANAGED_CLUSTER}"
+log "OpenShift and OLM on ${MANAGED_CLUSTER}"
+spoke get clusterversion version >/dev/null 2>&1   || fail "cannot reach the managed cluster, or it is not OpenShift (no ClusterVersion)"
+pass "managed cluster is OpenShift"
 spoke get crd subscriptions.operators.coreos.com >/dev/null 2>&1 \
   || fail "OLM v0 is not installed on the managed cluster; the add-on installs through an OLM Subscription"
 pass "OLM v0 is present"
