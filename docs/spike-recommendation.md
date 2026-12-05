@@ -1,3 +1,18 @@
+> **Superseded — historical record of the September 2026 spike.**
+>
+> Kept for provenance. It does **not** describe the add-on as it ships, and two
+> of its conclusions have since been reversed:
+>
+> - It records Placement-based cluster selection and a progressive rollout as
+>   "Validated". The chart ships no Placement and no `installStrategy`; a
+>   cluster opts in when a `ManagedClusterAddOn` is created in its namespace.
+> - It assumes Subscription settings fixed in the template. They now come from
+>   an `AddOnDeploymentConfig`, so they can be overridden per cluster.
+>
+> For current behaviour see [deploy.md](deploy.md) and the chart under
+> `charts/cert-manager-addon/`. The Placement question is open on
+> [ACM-42688](https://redhat.atlassian.net/browse/ACM-42688).
+
 # ACM-42782: Spike Recommendation — cert-manager Fleet Deployment via OCM AddOnTemplate
 
 **Spike:** [ACM-42782](https://redhat.atlassian.net/browse/ACM-42782)

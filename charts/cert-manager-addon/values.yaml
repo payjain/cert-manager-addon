@@ -1,0 +1,16 @@
+# Every template must parse as plain YAML. The installer chart generator
+# (stolostron/installer-dev-tools, generate-charts.py), which copies this chart
+# into backplane-operator for MCE, runs `helm template` on it, loads each
+# rendered document with yaml.safe_load and dumps it back, so:
+#   - Line-level Helm control flow ({{- if }} / {{- range }} / {{- end }}) is
+#     not allowed: it is not valid YAML.
+#   - `helm template` un-escapes the AddOnTemplate variables in
+#     addontemplate.yaml. Every variable must be listed under
+#     escape-template-variables in the charts-config.yaml entry, or the
+#     generated chart fails to render.
+#
+# global.namespace is the namespace of the AddOnDeploymentConfig (and of the
+# ClusterManagementAddOn reference to it). The MCE installer sets it to the MCE
+# namespace; open-cluster-management is only the default for a standalone install.
+global:
+  namespace: open-cluster-management

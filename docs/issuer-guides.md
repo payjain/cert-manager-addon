@@ -2,7 +2,7 @@
 
 After the cert-manager operator is deployed to managed clusters via the ACM add-on, you need to create Issuers or ClusterIssuers to actually issue certificates. This guide covers three common patterns.
 
-The cert-manager operator runs in the `open-cluster-management-agent-addon` namespace (installed via OLM Subscription). ClusterIssuers are cluster-scoped and available to all namespaces.
+The cert-manager operator runs in the `cert-manager-operator` namespace (installed by the add-on's OLM Subscription). ClusterIssuers are cluster-scoped and available to all namespaces.
 
 ---
 
