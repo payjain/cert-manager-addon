@@ -1,6 +1,6 @@
 CHART := charts/cert-manager-addon
 
-.PHONY: lint test-structure check preflight test-validate test-e2e test-e2e-hosted e2e
+.PHONY: lint installer-lint check preflight test-validate test-e2e test-e2e-hosted e2e
 
 ## Lint the chart (templates must stay plain YAML for the installer generator)
 lint:
@@ -8,29 +8,31 @@ lint:
 	helm lint $(CHART)
 	helm template cert-manager-addon $(CHART) > /dev/null
 
-## Offline structural regression tests on the rendered chart (no cluster needed)
-test-structure:
-	python3 -m unittest discover -s tests -v
+## Run the MCE installer's chart generator (installer-dev-tools) on the chart
+installer-lint:
+	bash hack/installer-lint.sh
 
 ## Everything that runs without a cluster. This is what CI runs.
-check: lint test-structure
+check: lint installer-lint
 
 # ---------------------------------------------------------------------------
-# The targets below need a real ACM or MCE hub. They provision nothing: point
-# them at a hub you already have.
+# The targets below need a real OpenShift hub with MCE. They provision nothing.
+# One kubeconfig is enough: the hub is also the managed cluster (local-cluster).
 #
-#   export HUB_CONTEXT=<kubectl context for the hub>
-#   export MANAGED_CLUSTER=local-cluster      # ManagedCluster to install on
-#   export SPOKE_CONTEXT=$HUB_CONTEXT         # context for that cluster
+#   export HUB_KUBECONFIG=<kubeconfig of the OpenShift hub>
 #   make e2e
 #
-# Hosted mode additionally needs a cluster already imported in Hosted mode:
-#   export HOSTED_CLUSTER=<ManagedCluster name>
-#   export HOSTED_CONTEXT=<kubectl context for it>
-#   make test-e2e-hosted
+# Another managed cluster (default mode):
+#   export MANAGED_CLUSTER=<ManagedCluster name> MANAGED_KUBECONFIG=<its kubeconfig>
+# A managed cluster imported in Hosted mode (fails if it is not Hosted):
+#   MANAGED_CLUSTER=<name> MANAGED_KUBECONFIG=<its kubeconfig> make test-e2e-hosted
+# Install the operator in another namespace (agentInstallNamespace):
+#   export OPERATOR_NAMESPACE=<namespace>
+# Test what MCE ships instead of this repository's chart:
+#   export INSTALL_METHOD=mce
 # ---------------------------------------------------------------------------
 
-## Step 0: check the hub meets the add-on's prerequisites (creates nothing)
+## Step 0: check the hub and managed cluster meet the prerequisites (creates nothing)
 preflight:
 	bash test/e2e/preflight.sh
 
@@ -38,13 +40,15 @@ preflight:
 test-validate:
 	bash test/e2e/validate.sh
 
-## Step 2: install, verify cert-manager, opt-out, adoption, per-cluster config, disable
+## Step 2: install, verify the operator and a Certificate, remove
 test-e2e:
 	bash test/e2e/e2e.sh
 
-## Step 3: the same install on a hosted-mode managed cluster
+## Step 2 on a managed cluster imported in Hosted mode
 test-e2e-hosted:
-	bash test/e2e/hosted.sh
+	@test -n "$(MANAGED_CLUSTER)" -a -n "$(MANAGED_KUBECONFIG)" || { echo "set MANAGED_CLUSTER and MANAGED_KUBECONFIG to the Hosted-mode cluster"; exit 1; }
+	EXPECT_HOSTED=true bash test/e2e/preflight.sh
+	EXPECT_HOSTED=true bash test/e2e/e2e.sh
 
-## Preflight + validate + install (hosted mode is separate; it needs its own cluster)
+## Preflight + validate + install
 e2e: preflight test-validate test-e2e

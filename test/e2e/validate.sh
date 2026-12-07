@@ -1,23 +1,22 @@
 #!/usr/bin/env bash
-# Step 1: server-side validation of the rendered chart against a real OCM hub.
+# Step 1: server-side validation of the rendered chart against the OpenShift hub
+# with MCE, and of the AddOnTemplate manifests against the managed cluster.
 # Catches unknown fields, wrong enum values and schema errors that YAML lint
 # cannot see. Creates nothing that it does not also remove on exit.
-#
-# Needs: a hub created by setup.sh (or any OCM hub in HUB_CONTEXT), helm.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 rendered="$(mktemp)"
 
 # A server-side dry-run of namespaced objects needs their namespace to exist,
-# so this script may have to create it. Undo that on exit -- including on
+# so this script may have to create it. Undo that on exit, and wait for the deletion so the next script starts clean -- including on
 # failure -- so the script really does leave nothing behind. This is the one
 # step that is safe to point at a live hub, so it must not mutate it.
 created_operator_ns=false
 cleanup() {
   rm -f "${rendered}"
   if [[ "${created_operator_ns}" == true ]]; then
-    spoke delete namespace "${OPERATOR_NS}" --wait=false >/dev/null 2>&1 || true
+    spoke delete namespace "${OPERATOR_NS}" --wait=true --timeout=180s >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
@@ -43,8 +42,16 @@ vars_sed="$(hub apply --dry-run=server -f "${rendered}" -o json \
            | .spec.customizedVariables[]?
            | "s|{{" + .name + "}}|" + .value + "|g"')"
 
+# The framework also puts the manifests in the AddOnDeploymentConfig's
+# agentInstallNamespace: it renames the Namespace and sets the namespace of every
+# namespaced object (pkg/addon/templateagent/decorator.go). Do the same here.
 manifests="$(hub apply --dry-run=server -f "${rendered}" -o json \
-  | jq '{apiVersion: "v1", kind: "List", items: [.items[] | select(.kind=="AddOnTemplate") | .spec.agentSpec.workload.manifests[]]}' \
+  | jq '([.items[] | select(.kind=="AddOnDeploymentConfig") | .spec.agentInstallNamespace // ""][0]) as $ns
+        | {apiVersion: "v1", kind: "List", items: [.items[] | select(.kind=="AddOnTemplate") | .spec.agentSpec.workload.manifests[]
+            | if $ns == "" then .
+              elif .kind == "Namespace" then .metadata.name = $ns
+              elif (.metadata.namespace // "") != "" then .metadata.namespace = $ns
+              else . end]}' \
   | sed ${vars_sed:+-e "${vars_sed}"})"
 
 # CLUSTER_NAME is filled in per cluster by the framework and is expected to

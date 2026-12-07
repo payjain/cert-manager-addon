@@ -4,13 +4,13 @@ on:
   pull_request:
     paths:
       - 'charts/**'
-      - 'tests/**'
+      - 'hack/**'
       - '.github/workflows/manifest-lint.yml'
   push:
     branches: [main]
     paths:
       - 'charts/**'
-      - 'tests/**'
+      - 'hack/**'
 
 jobs:
   yaml-lint:
@@ -35,10 +35,9 @@ jobs:
       - name: Helm template renders
         run: helm template cert-manager-addon charts/cert-manager-addon > /dev/null
 
-  # Offline structural assertions on the rendered chart. These are the fast
-  # counterpart to test/e2e/validate.sh, which needs a live hub: each one
-  # guards a failure mode that linting cannot see because the YAML is valid.
-  chart-structure:
+  # Runs the MCE installer's own chart generator (installer-dev-tools) on the
+  # chart, the way backplane-operator pulls it, and renders the result.
+  installer-generator:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -46,8 +45,9 @@ jobs:
       - name: Install helm
         uses: azure/setup-helm@v4
 
-      - name: Install PyYAML
-        run: pip install pyyaml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
-      - name: Chart structure regression tests
-        run: python3 -m unittest discover -s tests -v
+      - name: Generate the chart with installer-dev-tools
+        run: bash hack/installer-lint.sh
