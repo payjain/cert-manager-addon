@@ -1,3 +1,8 @@
+# 1. Backplane renders AddOnDeploymentConfig.spec.agentInstallNamespace
+#    from cert_manager_addon_operator_namespace, defaulting to "cert-manager-operator".
+# 2. OCM reads the selected AddOnDeploymentConfig. In the generated ManifestWork,
+#    a nonempty agentInstallNamespace replaces Namespace.metadata.name and
+#    metadata.namespace on the OperatorGroup and Subscription.
 apiVersion: addon.open-cluster-management.io/v1beta1
 kind: AddOnTemplate
 metadata:
