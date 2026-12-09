@@ -13,7 +13,7 @@ Hub (namespace from the chart's global.namespace)
 ├── ClusterManagementAddOn  cert-manager-addon
 │   ├── defaultConfigs → AddOnTemplate cert-manager-addon-template
 │   ├── defaultConfigs → AddOnDeploymentConfig cert-manager-addon-config
-│   └── installStrategy → Placement global (open-cluster-management-global-set), rollout All
+│   └── installStrategy → Placement global (open-cluster-management-global-set)
 ├── AddOnDeploymentConfig   cert-manager-addon-config (agentInstallNamespace + 7 variables)
 └── AddOnTemplate           cert-manager-addon-template
 
@@ -26,7 +26,8 @@ Every managed cluster (through a ManifestWork; only the namespace is kept when t
     └── OLM installs the operator (channel stable-v1 from redhat-operators by default)
 ```
 
-- **Rollout:** the same install strategy as the managed-serviceaccount add-on: the `global` Placement in `open-cluster-management-global-set`, rollout `All`. There is no per-cluster opt-out: addon-manager recreates a deleted `ManagedClusterAddOn`.
+- **Rollout:** the same install strategy as the managed-serviceaccount add-on: the `global` Placement in `open-cluster-management-global-set`. There is no per-cluster opt-out: addon-manager recreates a deleted `ManagedClusterAddOn`.
+- **Rollout strategy:** the chart does not set `rolloutStrategy`; the OCM API defaults it to `All`. It only controls how a change to the add-on's configs (AddOnTemplate, AddOnDeploymentConfig) reaches the clusters the Placement already selects. The Placement selects the clusters, and OLM upgrades the operator through the Subscription channel and `UPGRADE_APPROVAL`.
 - **Install:** a plain OLM v0 OperatorGroup and Subscription. The managed cluster needs only the klusterlet and OLM v0 (`operators.coreos.com`); clusters with only OLM v1 are not supported yet.
 - **Health:** the Subscription `status.state` and `status.installedCSV` are reported to the hub as ManifestWork feedback.
 - **Removal:** keeps the operator namespace and deletes the Subscription, OperatorGroup and work-agent ClusterRole.

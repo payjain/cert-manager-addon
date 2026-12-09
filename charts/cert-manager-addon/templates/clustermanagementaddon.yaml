@@ -21,5 +21,3 @@ spec:
     placements:
       - name: global
         namespace: open-cluster-management-global-set
-        rolloutStrategy:
-          type: All
