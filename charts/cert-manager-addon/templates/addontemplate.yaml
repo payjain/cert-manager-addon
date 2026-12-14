@@ -21,7 +21,11 @@ spec:
           rules:
             - apiGroups: ["operators.coreos.com"]
               resources: ["operatorgroups"]
-              verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+              verbs: ["create"]
+            - apiGroups: ["operators.coreos.com"]
+              resources: ["operatorgroups"]
+              resourceNames: ['{{ `{{OPERATOR_GROUP_NAME}}` }}']
+              verbs: ["get", "update", "patch", "delete"]
         - apiVersion: v1
           kind: Namespace
           metadata:
@@ -42,7 +46,7 @@ spec:
             name: '{{ `{{SUBSCRIPTION_NAME}}` }}'
             namespace: cert-manager-operator
           spec:
-            name: '{{ `{{OPERATOR_PACKAGE}}` }}'
+            name: openshift-cert-manager-operator
             channel: '{{ `{{CHANNEL}}` }}'
             source: '{{ `{{CATALOG_SOURCE}}` }}'
             sourceNamespace: '{{ `{{CATALOG_SOURCE_NAMESPACE}}` }}'

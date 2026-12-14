@@ -7,7 +7,8 @@
 #      AddOnDeploymentConfig
 #   3. the work-agent ClusterRole grants operatorgroups only: before install the
 #      work agent can create Subscriptions but not OperatorGroups, after install
-#      it can create both, after removal OperatorGroups again not
+#      it can create both and update/delete only the add-on's OperatorGroup,
+#      after removal OperatorGroups again not
 #   4. the operator installs from redhat-operators and its state reaches the hub
 #   5. cert-manager issues a Certificate
 #   6. removing the add-on keeps the namespace and deletes everything else
@@ -199,12 +200,24 @@ done
 # ---------------------------------------------------------------------------
 log "3. Work-agent ClusterRole grants operatorgroups only, and the work agent can use it"
 clusterrole_exists || fail "ClusterRole ${CLUSTERROLE_NAME} not found on ${MANAGED_CLUSTER}"
-resources="$(spoke get clusterrole "${CLUSTERROLE_NAME}" -o jsonpath='{.rules[*].resources[*]}')"
+resources="$(spoke get clusterrole "${CLUSTERROLE_NAME}" -o jsonpath='{.rules[*].resources[*]}' | tr ' ' '\n' | sort -u | xargs)"
 [[ "${resources}" == operatorgroups ]] \
   || fail "ClusterRole ${CLUSTERROLE_NAME} grants '${resources}', expected 'operatorgroups' only"
 pass "ClusterRole ${CLUSTERROLE_NAME} grants operatorgroups only"
 wait_until "work agent can create OperatorGroups (ClusterRole aggregated)" \
   equals yes work_sa_can "${WORK_SA}" create operatorgroups.operators.coreos.com
+# update/delete are scoped by resourceNames to the add-on's OperatorGroup.
+# Wait for each: when the agent could create OperatorGroups before install, the
+# create wait above passes before the add-on's ClusterRole is aggregated.
+for verb in update delete; do
+  wait_until "work agent can ${verb} OperatorGroup ${OPERATOR_GROUP_NAME} (ClusterRole aggregated)" \
+    equals yes work_sa_can "${WORK_SA}" "${verb}" "operatorgroups.operators.coreos.com/${OPERATOR_GROUP_NAME}"
+  if [[ "${og_before}" != yes ]]; then
+    [[ "$(work_sa_can "${WORK_SA}" "${verb}" operatorgroups.operators.coreos.com/some-other-operatorgroup)" == no ]] \
+      || fail "work agent can ${verb} an OperatorGroup that is not the add-on's"
+  fi
+done
+pass "work agent can update/delete OperatorGroup ${OPERATOR_GROUP_NAME} and no other"
 
 # ---------------------------------------------------------------------------
 log "4. Operator installs and its state reaches the hub"

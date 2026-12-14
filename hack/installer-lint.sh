@@ -79,7 +79,6 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
 EXPECTED_DEFAULTS="agentInstallNamespace=cert-manager-operator
 OPERATOR_GROUP_NAME=cert-manager-operator
 SUBSCRIPTION_NAME=openshift-cert-manager-operator
-OPERATOR_PACKAGE=openshift-cert-manager-operator
 CHANNEL=stable-v1
 CATALOG_SOURCE=redhat-operators
 CATALOG_SOURCE_NAMESPACE=openshift-marketplace
@@ -97,10 +96,30 @@ helm template cert-manager-addon "${CHART}" --set global.namespace="${GLOBAL_NAM
 EXPECTED_OVERRIDES="agentInstallNamespace=ns-under-test
 OPERATOR_GROUP_NAME=og-under-test
 SUBSCRIPTION_NAME=sub-under-test
-OPERATOR_PACKAGE=pkg-under-test
 CHANNEL=channel-under-test
 CATALOG_SOURCE=cs-under-test
 CATALOG_SOURCE_NAMESPACE=csns-under-test
 UPGRADE_APPROVAL=Manual"
 [[ "$(adc_values "${OVERRIDDEN}")" == "${EXPECTED_OVERRIDES}" ]]   || { echo "FAIL: AddOnDeploymentConfig values do not follow the MCE overrides:"; adc_values "${OVERRIDDEN}"; exit 1; }
 echo "PASS: every AddOnDeploymentConfig value follows its MCE override key"
+
+# The operator package is pinned: the Subscription always installs
+# openshift-cert-manager-operator, and the old override key
+# cert_manager_addon_operator_package (set above) changes nothing.
+sub_package() {
+  "${WORK}/venv/bin/python" -c '
+import sys, yaml
+for d in yaml.safe_load_all(open(sys.argv[1])):
+    if d and d.get("kind") == "AddOnTemplate":
+        for m in d["spec"]["agentSpec"]["workload"]["manifests"]:
+            if m.get("kind") == "Subscription":
+                print(m["spec"]["name"])
+' "$1"
+}
+for f in "${RENDERED}" "${OVERRIDDEN}"; do
+  [[ "$(sub_package "${f}")" == "openshift-cert-manager-operator" ]] \
+    || { echo "FAIL: Subscription package is '$(sub_package "${f}")', expected openshift-cert-manager-operator"; exit 1; }
+done
+! grep -q 'pkg-under-test' "${OVERRIDDEN}" \
+  || { echo "FAIL: the cert_manager_addon_operator_package override reached the generated chart"; exit 1; }
+echo "PASS: Subscription package is pinned to openshift-cert-manager-operator; the override key is ignored"

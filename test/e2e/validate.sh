@@ -116,4 +116,11 @@ hub -n open-cluster-management-global-set get placement global >/dev/null 2>&1 \
   || fail "Placement 'global' not found in open-cluster-management-global-set on this hub"
 pass "Placement global exists in open-cluster-management-global-set"
 
+# The add-on installs cert-manager and nothing else: the Subscription package is
+# fixed in the AddOnTemplate, not a variable an override could change.
+sub_package="$(doc '.items[] | select(.kind=="AddOnTemplate") | .spec.agentSpec.workload.manifests[] | select(.kind=="Subscription") | .spec.name')"
+[[ "${sub_package}" == "${OPERATOR_PACKAGE}" ]] \
+  || fail "AddOnTemplate Subscription package is '${sub_package}', expected '${OPERATOR_PACKAGE}'"
+pass "AddOnTemplate Subscription package is pinned to ${OPERATOR_PACKAGE}"
+
 log "Rendered chart is valid"
