@@ -132,14 +132,29 @@ work_sa_can() {
 # mce_component_enabled: prints the component's enabled flag on the MCE ("" if unset).
 mce_component_enabled() {
   hub get multiclusterengine -o json \
-    | jq -r --arg c "${MCE_COMPONENT}" '[.items[0].spec.overrides.components[]? | select(.name==$c) | .enabled][0] // ""'
+    | jq -r --arg c "${MCE_COMPONENT}" '[.items[0].spec.overrides.components[]? | select(.name==$c) | .enabled][0] | if . == null then "" else tostring end'
 }
 
+# set_mce_component <true|false>: sets only this component's entry in the MCE
+# spec.overrides.components list. A merge patch would replace the whole list and
+# drop every other component override (an ACM hub has about twenty), so this uses
+# a JSON patch on the one entry, guarded by a test op on its name.
 set_mce_component() {
-  local name
+  local name patch
   name="$(hub get multiclusterengine -o jsonpath='{.items[0].metadata.name}')"
-  hub patch multiclusterengine "${name}" --type=merge \
-    -p "{\"spec\":{\"overrides\":{\"components\":[{\"name\":\"${MCE_COMPONENT}\",\"enabled\":$1}]}}}" >/dev/null
+  patch="$(hub get multiclusterengine "${name}" -o json | jq -c --arg c "${MCE_COMPONENT}" --argjson e "$1" '
+    (.spec.overrides.components // null) as $list
+    | if $list == null then
+        [{op: "add", path: "/spec/overrides", value: ((.spec.overrides // {}) + {components: [{name: $c, enabled: $e}]})}]
+      else ([$list[].name] | index($c)) as $i
+        | if $i == null then
+            [{op: "add", path: "/spec/overrides/components/-", value: {name: $c, enabled: $e}}]
+          else
+            [{op: "test", path: "/spec/overrides/components/\($i)/name", value: $c},
+             {op: "replace", path: "/spec/overrides/components/\($i)/enabled", value: $e}]
+          end
+      end')"
+  hub patch multiclusterengine "${name}" --type=json -p "${patch}" >/dev/null
 }
 
 # install_addon / remove_addon: what turning the MCE component on and off does.
